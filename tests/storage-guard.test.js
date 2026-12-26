@@ -1,0 +1,22 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const C=require('../src/core.js');
+const guard=require('../src/storage-guard.js');
+function store(entries={}){const data=new Map(Object.entries(entries));return {data,getItem:k=>data.has(k)?data.get(k):null,setItem:(k,v)=>data.set(k,v)};}
+test('invalid or future source data is never changed while opening a workspace',()=>{
+ const raw='{"version":99,"future":"important"}';const s=store({'flow-metro-layout-v1':raw});
+ assert.throws(()=>guard.open(s,C,'metro'));assert.equal(s.getItem('flow-metro-layout-v1'),raw);
+});
+test('workspace mismatch is refused without changing the original bytes',()=>{
+ const raw=JSON.stringify(C.empty());const s=store({'flow-metro-layout-v1':raw});
+ assert.throws(()=>guard.open(s,C,'metro'));assert.equal(s.getItem('flow-metro-layout-v1'),raw);
+});
+test('valid historical road data is readable and metro data uses its own key',()=>{
+ const road=C.empty();C.draw(road,'1,1','3,1');const s=store({'flow-traffic-layout-v1':JSON.stringify(road)});
+ assert.deepEqual(guard.open(s,C,'road'),road);const metro=C.empty('metro');guard.write(s,C,'metro',metro);
+ assert.deepEqual(JSON.parse(s.getItem('flow-traffic-layout-v1')),road);assert.deepEqual(guard.open(s,C,'metro'),metro);
+});
+test('write errors do not advance the active workspace pointer',()=>{
+ const s=store({'flow-active-mode-v1':'road'});s.setItem=(k)=>{if(k==='flow-metro-layout-v1')throw Error('quota');};
+ assert.throws(()=>guard.write(s,C,'metro',C.empty('metro')));assert.equal(s.getItem('flow-active-mode-v1'),'road');
+});
