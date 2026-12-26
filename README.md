@@ -1,5 +1,7 @@
 # 路流 FLOW
 
+[打开网页版](https://38.47.238.74/game-hub/games/traffic-planner/index.html) · [下载游戏大厅 APK](https://38.47.238.74/game-hub/game-hub.apk)
+
 画道路、安排车流、调节红绿灯的中文交通规划沙盒。版本 0.1.0。
 
 ## 开始
