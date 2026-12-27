@@ -27,9 +27,9 @@
  const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const isMetro=()=>map.mode==='metro';
  function toolHint(){if(tool==='ramp')return anchor?'起点在'+L.levelName(C.level(anchor))+'，请切到相邻高度后点击终点。':hints.ramp;if(isMetro())return ({road:'在当前高度绘制双向轨道；同层连接，跨层通过坡道接通。',source:'点击轨道节点放置站台。站台同时收发列车，每三座站台配置一列车。',exit:'点击轨道节点放置站台，站台同时作为入口和出口。',route:'先选起始站台，按顺序点途经节点和站台，最后点「完成线路」。途中站台不会提前结束绘制。',select:'点击站台查看线路，列车沿手画线逐站停靠并在终点折返。'})[tool]||hints[tool];return hints[tool];}
- function showWorkspace(next,history=[]){
+ function showWorkspace(next,history=[],future=[]){
   setRunning(false);
-  map=next;sim=new Simulation(map);undo=history;redo=[];selection=null;selectedRoute=null;routeDraft=[];buildLevel=0;onlyLevel=false;keyboardNode='12,8';drawDir='both';crossingMode=isMetro()?'connect':'over';switchTool('road');render();
+  map=next;sim=new Simulation(map);undo=history;redo=future;selection=null;selectedRoute=null;routeDraft=[];buildLevel=0;onlyLevel=false;keyboardNode='12,8';drawDir='both';crossingMode=isMetro()?'connect':'over';switchTool('road');render();
  }
  function changeMode(mode){
   if(importing||(isMetro()?'metro':'road')===mode||!save())return;
@@ -72,7 +72,20 @@
   const before=JSON.stringify(map);change();C.cleanup(map);const after=JSON.stringify(map);if(before===after){renderInspector();renderPreview();return;}
   undo.push(before);if(undo.length>60)undo.shift();redo=[];sim=new Simulation(map);setRunning(false);anchor=null;const saved=save();render();if(saved&&message)toast(message);
  }
- function history(back){const from=back?undo:redo,to=back?redo:undo;if(!from.length)return;to.push(JSON.stringify(map));map=C.validate(JSON.parse(from.pop()));sim=new Simulation(map);setRunning(false);selection=null;selectedRoute=null;anchor=null;routeDraft=[];const saved=save();render();if(saved)toast(back?'已撤销':'已重做');}
+ function history(back){
+  const from=back?undo:redo,to=back?redo:undo;
+  if(!from.length||importing)return;
+  const entry=from[from.length-1];
+  if(typeof entry!=='string'){
+   let next;
+   try{next=guard.replayImport(localStorage,C,entry,back,currentText);}
+   catch(error){toast(storageMessage(error));return;}
+   from.pop();to.push(entry);currentText=next.text;showWorkspace(next.map,undo,redo);
+   toast(back?'已撤销跨模式导入':'已重做跨模式导入');return;
+  }
+  to.push(JSON.stringify(map));map=C.validate(JSON.parse(from.pop()));sim=new Simulation(map);setRunning(false);
+  selection=null;selectedRoute=null;anchor=null;routeDraft=[];const saved=save();render();if(saved)toast(back?'已撤销':'已重做');
+ }
  function switchTool(next){tool=next;anchor=null;hover=null;routeDraft=[];document.querySelectorAll('[data-tool]').forEach(b=>{const active=b.dataset.tool===tool;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});$('tool-hint').textContent=toolHint();$('road-options').hidden=!['road','ramp'].includes(tool);$('road-options').style.display=['road','ramp'].includes(tool)?'':'none';renderPreview();}
  function roadAt(node){return map.roads.find(r=>r.a===node||r.b===node);}
  function drawRoad(a,b){try{const z=C.drawingLevel(map,a,b,crossingMode),start=C.node(...C.xy(a),z),end=C.node(...C.xy(b),z);selection=null;edit(()=>C.draw(map,start,end,drawDir,{crossing:crossingMode}),'已按选定高度绘制，原有其它层道路保留');if(z!==buildLevel){changeLevel(z);toast('整段新道路已设为'+L.levelName(z)+'，下方道路独立保留');}}catch(err){toast(err.message);}}
@@ -323,12 +336,12 @@
    }
    const switching=target!==mode;
    if(switching&&!save())return;
-   const previous=switching?guard.read(localStorage,C,target).map:map;
-   const before=JSON.stringify(previous);
+   const sourceText=currentText,before=JSON.stringify(map);
    // Validate and persist first. An unavailable destination must not replace the visible design.
    currentText=guard.write(localStorage,C,target,imported,switching?other:currentText);
-   const history=switching?[]:undo.slice();
-   if(before!==JSON.stringify(imported))history.push(before);
+   const history=undo.slice();
+   if(switching)history.push({source:mode,target,sourceText,original:other,imported:currentText});
+   else if(before!==JSON.stringify(imported))history.push(before);
    showWorkspace(imported,history.slice(-60));
    $('save-state').textContent='✓ 已保存到本地';toast('方案已导入');
   }catch(error){

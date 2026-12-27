@@ -21,8 +21,14 @@
   const encoded=JSON.stringify(checked(core,mode,map)),key=keys[mode];
   // Opening a valid older layout can normalize fields. Do not rewrite it just to switch modes.
   const text=before!==null&&JSON.stringify(previous)===encoded?before:encoded;
+  commit(storage,key,before,text,mode);
+  return text;
+ }
+ function commit(storage,key,before,text,mode){
   const switchMode=storage.getItem(activeKey)!==mode;
-  if(before!==text)storage.setItem(key,text);
+  if(before!==text){
+   if(text===null)storage.removeItem(key);else storage.setItem(key,text);
+  }
   try{if(switchMode)storage.setItem(activeKey,mode);}
   catch(error){
    // A failed second write must not leave a partial import or undo a peer's edit.
@@ -31,7 +37,16 @@
    }
    throw error;
   }
-  return text;
  }
- return {open,read,write};
+ // Undo/redo an import as one history entry. Never restore over a peer's edits.
+ function replayImport(storage,core,entry,back,currentText){
+  const {source,target,sourceText,original,imported}=entry;
+  const from=read(storage,core,source),to=read(storage,core,target);
+  if(from.text!==(back?sourceText:currentText)||to.text!==(back?currentText:original))
+   throw Error('另一个页面已更新方案，请先导出当前设计再刷新');
+  const next=back?from:{map:checked(core,target,JSON.parse(imported)),text:imported};
+  commit(storage,keys[target],to.text,back?original:imported,back?source:target);
+  return next;
+ }
+ return {open,read,write,replayImport};
 });

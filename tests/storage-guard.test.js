@@ -56,3 +56,26 @@ test('switching workspaces without edits preserves unknown fields and formatting
  assert.equal(s.getItem('flow-traffic-layout-v1'),raw);
  assert.equal(s.getItem('flow-active-mode-v1'),'road');
 });
+test('cross-mode history restores both raw files and refuses conflicting edits',()=>{
+ const sourceText=JSON.stringify(C.empty()),original=JSON.stringify(C.empty('metro'),null,2)+'\n';
+ const design=C.empty('metro');C.draw(design,'1,2','4,2');
+ const imported=JSON.stringify(design);
+ const s=store({'flow-active-mode-v1':'metro','flow-traffic-layout-v1':sourceText,'flow-metro-layout-v1':imported});
+ const entry={source:'road',target:'metro',sourceText,original,imported};
+ const road=guard.replayImport(s,C,entry,true,imported);
+ assert.equal(road.text,sourceText);assert.equal(s.getItem('flow-metro-layout-v1'),original);
+ assert.equal(s.getItem('flow-active-mode-v1'),'road');
+ const peerChange=JSON.stringify(C.empty('metro'));
+ s.setItem('flow-metro-layout-v1',peerChange);
+ assert.throws(()=>guard.replayImport(s,C,entry,false,sourceText),/另一个页面/);
+ assert.equal(s.getItem('flow-metro-layout-v1'),peerChange);assert.equal(s.getItem('flow-active-mode-v1'),'road');
+});
+test('failed cross-mode undo to an absent slot restores the imported data',()=>{
+ const sourceText=JSON.stringify(C.empty()),imported=JSON.stringify(C.empty('metro'));
+ const s=store({'flow-active-mode-v1':'metro','flow-traffic-layout-v1':sourceText,'flow-metro-layout-v1':imported});
+ s.removeItem=k=>s.data.delete(k);const set=s.setItem;
+ s.setItem=(k,v)=>{if(k==='flow-active-mode-v1')throw Error('quota');set(k,v);};
+ const entry={source:'road',target:'metro',sourceText,original:null,imported};
+ assert.throws(()=>guard.replayImport(s,C,entry,true,imported),/quota/);
+ assert.equal(s.getItem('flow-metro-layout-v1'),imported);assert.equal(s.getItem('flow-active-mode-v1'),'metro');
+});

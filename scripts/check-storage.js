@@ -44,13 +44,15 @@ async function verify({browser,base,check}){
   assert.deepEqual(JSON.parse(await get(road)),design);
   assert.deepEqual(JSON.parse(await get(metro)),train);
   await page.click('#undo');
-  assert.equal(await get(mode),'metro');
+  assert.equal(await get(mode),'road');
+  assert.equal(await page.innerText('#road-count'),'3');
+  assert.deepEqual(JSON.parse(await get(road)),design);
   assert.deepEqual(JSON.parse(await get(metro)),C.empty('metro'));
   await page.click('#redo');
   await page.reload();
   assert.deepEqual(JSON.parse(await get(metro)),train);
   assert.equal(await page.locator('body').getAttribute('data-mode'),'metro');
-  check('S03 cross-mode import is undoable in its destination and survives refresh');
+  check('S03 cross-mode undo restores both layouts and redo survives refresh');
   await page.click('button[data-mode="road"]');
   await page.evaluate(()=>{
    const text=File.prototype.text;
