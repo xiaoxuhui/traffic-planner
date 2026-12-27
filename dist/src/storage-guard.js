@@ -1,20 +1,35 @@
 (function(root,factory){if(typeof module==='object')module.exports=factory();else root.TrafficStorageGuard=factory();})(typeof globalThis!=='undefined'?globalThis:this,function(){
  'use strict';
  const keys={road:'flow-traffic-layout-v1',metro:'flow-metro-layout-v1'};
- function open(storage,core,mode){
-  if(!Object.hasOwn(keys,mode))throw Error('未知工作台');
-  const text=storage.getItem(keys[mode]);
-  if(text===null)return core.empty(mode);
-  const map=core.validate(JSON.parse(text));
+ const activeKey='flow-active-mode-v1';
+ function checked(core,mode,raw){
+  const map=core.validate(raw);
   if((map.mode==='metro'?'metro':'road')!==mode)throw Error('方案与工作台不匹配');
   return map;
  }
- function write(storage,core,mode,map){
+ function read(storage,core,mode){
   if(!Object.hasOwn(keys,mode))throw Error('未知工作台');
-  const validated=core.validate(map);
-  if((validated.mode==='metro'?'metro':'road')!==mode)throw Error('方案与工作台不匹配');
-  storage.setItem(keys[mode],JSON.stringify(validated));
-  storage.setItem('flow-active-mode-v1',mode);
+  const text=storage.getItem(keys[mode]);
+  if(text===null)return {text,map:core.empty(mode)};
+  try{return {text,map:checked(core,mode,JSON.parse(text))};}
+  catch{throw Error('该工作台方案无法读取，原档已保留');}
  }
- return {open,write};
+ function open(storage,core,mode){return read(storage,core,mode).map;}
+ function write(storage,core,mode,map,expected){
+  const {text:before}=read(storage,core,mode);
+  if(expected!==undefined&&before!==expected)throw Error('另一个页面已更新方案，请先导出当前设计再刷新');
+  const text=JSON.stringify(checked(core,mode,map)),key=keys[mode];
+  const switchMode=storage.getItem(activeKey)!==mode;
+  if(before!==text)storage.setItem(key,text);
+  try{if(switchMode)storage.setItem(activeKey,mode);}
+  catch(error){
+   // A failed second write must not leave a partial import or undo a peer's edit.
+   if(before!==text&&storage.getItem(key)===text){
+    if(before===null)storage.removeItem(key);else storage.setItem(key,before);
+   }
+   throw error;
+  }
+  return text;
+ }
+ return {open,read,write};
 });

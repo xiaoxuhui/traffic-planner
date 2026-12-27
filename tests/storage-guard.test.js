@@ -20,3 +20,30 @@ test('write errors do not advance the active workspace pointer',()=>{
  const s=store({'flow-active-mode-v1':'road'});s.setItem=(k)=>{if(k==='flow-metro-layout-v1')throw Error('quota');};
  assert.throws(()=>guard.write(s,C,'metro',C.empty('metro')));assert.equal(s.getItem('flow-active-mode-v1'),'road');
 });
+test('a cross-workspace import cannot overwrite an unreadable or mismatched destination',()=>{
+ for(const raw of ['broken',JSON.stringify(C.empty()),'{"version":99}']){
+  const s=store({'flow-active-mode-v1':'road','flow-metro-layout-v1':raw});
+  assert.throws(()=>guard.write(s,C,'metro',C.empty('metro')));
+  assert.equal(s.getItem('flow-metro-layout-v1'),raw);
+  assert.equal(s.getItem('flow-active-mode-v1'),'road');
+ }
+});
+test('a stale tab cannot overwrite a newly created layout or a more recent edit',()=>{
+ const newer=C.empty();C.draw(newer,'1,1','4,1');
+ const raw=JSON.stringify(newer),s=store({'flow-traffic-layout-v1':raw});
+ for(const expected of [null,JSON.stringify(C.empty())]){
+  assert.throws(()=>guard.write(s,C,'road',C.empty(),expected),/另一个页面/);
+  assert.equal(s.getItem('flow-traffic-layout-v1'),raw);
+ }
+});
+test('pointer write failure restores the previous exact bytes and handles absent keys',()=>{
+ for(const original of [null,JSON.stringify(C.empty('metro'),null,2)]){
+  const s=store({'flow-active-mode-v1':'road'}),set=s.setItem;
+  if(original!==null)set('flow-metro-layout-v1',original);
+  s.removeItem=k=>s.data.delete(k);
+  s.setItem=(k,v)=>{if(k==='flow-active-mode-v1')throw Error('pointer');set(k,v);};
+  assert.throws(()=>guard.write(s,C,'metro',C.empty('metro')),/pointer/);
+  assert.equal(s.getItem('flow-metro-layout-v1'),original);
+  assert.equal(s.getItem('flow-active-mode-v1'),'road');
+ }
+});
