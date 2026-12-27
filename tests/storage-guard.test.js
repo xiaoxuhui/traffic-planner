@@ -47,3 +47,12 @@ test('pointer write failure restores the previous exact bytes and handles absent
   assert.equal(s.getItem('flow-active-mode-v1'),'road');
  }
 });
+test('switching workspaces without edits preserves unknown fields and formatting exactly',()=>{
+ const design=C.empty();C.draw(design,'1,1','4,1');design.extraFuture={notes:'retain'};
+ const raw=JSON.stringify(design,null,2)+'\n';
+ const s=store({'flow-traffic-layout-v1':raw,'flow-active-mode-v1':'metro'});
+ const opened=guard.read(s,C,'road');
+ assert.equal(guard.write(s,C,'road',opened.map,opened.text),raw);
+ assert.equal(s.getItem('flow-traffic-layout-v1'),raw);
+ assert.equal(s.getItem('flow-active-mode-v1'),'road');
+});

@@ -16,9 +16,11 @@
  }
  function open(storage,core,mode){return read(storage,core,mode).map;}
  function write(storage,core,mode,map,expected){
-  const {text:before}=read(storage,core,mode);
+  const {text:before,map:previous}=read(storage,core,mode);
   if(expected!==undefined&&before!==expected)throw Error('另一个页面已更新方案，请先导出当前设计再刷新');
-  const text=JSON.stringify(checked(core,mode,map)),key=keys[mode];
+  const encoded=JSON.stringify(checked(core,mode,map)),key=keys[mode];
+  // Opening a valid older layout can normalize fields. Do not rewrite it just to switch modes.
+  const text=before!==null&&JSON.stringify(previous)===encoded?before:encoded;
   const switchMode=storage.getItem(activeKey)!==mode;
   if(before!==text)storage.setItem(key,text);
   try{if(switchMode)storage.setItem(activeKey,mode);}
