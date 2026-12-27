@@ -9,8 +9,16 @@
  hints.route='先点入口，再沿道路逐段点击，最后点出口保存。车辆严格沿线行驶；可画多条路线随机分流。Esc 取消。';
  hints.ramp='先点坡道起点，切换到相邻高度，再点击终点。坡道是不同高度之间的明确连接。';
  let map=C.empty(),tool='road',drawDir='both',crossingMode='over',routeDraft=[],selectedRoute=null,anchor=null,hover=null,selection=null,running=false,speed=1,showGrid=true,undo=[],redo=[],toastTimer,keyboardNode='12,8',pointerStart=null,buildLevel=0,onlyLevel=false;
- let storageBlocked=false;
- try{const mode=localStorage.getItem(MODE_STORE)==='metro'?'metro':'road';map=window.TrafficStorageGuard.open(localStorage,C,mode);}catch{storageBlocked=true;setTimeout(()=>toast('本地方案无法读取，原档已保留；本次编辑不会自动保存'),100);}
+ const guard=window.TrafficStorageGuard;
+ let storageBlocked=false,currentText=null,importing=false;
+ try{
+  const mode=localStorage.getItem(MODE_STORE)==='metro'?'metro':'road';
+  map=C.empty(mode);
+  const saved=guard.read(localStorage,C,mode);map=saved.map;currentText=saved.text;
+ }catch{
+  storageBlocked=true;$('save-state').textContent='保存不可用';
+  setTimeout(()=>toast('本地方案无法读取，原档已保留；本次编辑不会自动保存'),100);
+ }
  let sim=new Simulation(map),lastTime=0,lastStats=0,pauseReason='';
  const pos=L.pos;
  const path=L.path;
@@ -19,9 +27,19 @@
  const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const isMetro=()=>map.mode==='metro';
  function toolHint(){if(tool==='ramp')return anchor?'起点在'+L.levelName(C.level(anchor))+'，请切到相邻高度后点击终点。':hints.ramp;if(isMetro())return ({road:'在当前高度绘制双向轨道；同层连接，跨层通过坡道接通。',source:'点击轨道节点放置站台。站台同时收发列车，每三座站台配置一列车。',exit:'点击轨道节点放置站台，站台同时作为入口和出口。',route:'先选起始站台，按顺序点途经节点和站台，最后点「完成线路」。途中站台不会提前结束绘制。',select:'点击站台查看线路，列车沿手画线逐站停靠并在终点折返。'})[tool]||hints[tool];return hints[tool];}
+ function showWorkspace(next,history=[]){
+  setRunning(false);
+  map=next;sim=new Simulation(map);undo=history;redo=[];selection=null;selectedRoute=null;routeDraft=[];buildLevel=0;onlyLevel=false;keyboardNode='12,8';drawDir='both';crossingMode=isMetro()?'connect':'over';switchTool('road');render();
+ }
  function changeMode(mode){
-  if((isMetro()?'metro':'road')===mode)return;if(!save())return;let next;try{next=window.TrafficStorageGuard.open(localStorage,C,mode);}catch{toast('该工作台方案无法读取，原档已保留');return;}setRunning(false);
-  map=next;sim=new Simulation(map);undo=[];redo=[];selection=null;selectedRoute=null;routeDraft=[];buildLevel=0;onlyLevel=false;keyboardNode='12,8';drawDir='both';crossingMode=mode==='metro'?'connect':'over';switchTool('road');save();render();toast(mode==='metro'?'地铁工作台：站台同时收发列车，默认六节编组':'已回到道路工作台，原设计已恢复');
+  if(importing||(isMetro()?'metro':'road')===mode||!save())return;
+  let next;
+  try{
+   next=guard.read(localStorage,C,mode);
+   currentText=guard.write(localStorage,C,mode,next.map,next.text);
+  }catch(error){toast(storageMessage(error));return;}
+  showWorkspace(next.map);
+  toast(mode==='metro'?'地铁工作台：站台同时收发列车，默认六节编组':'已回到道路工作台，原设计已恢复');
  }
  function changeLevel(z){if(!Number.isInteger(z)||z<C.MIN_LEVEL||z>C.MAX_LEVEL)return;buildLevel=z;keyboardNode=C.node(...C.xy(keyboardNode),z);if(tool!=='ramp'&&tool!=='route')anchor=null;hover=null;if(tool!=='route')selection=null;$('build-level').value=String(z);$('grid').setAttribute('transform','translate('+(z*3)+' '+(-z*4)+')');$('tool-hint').textContent=toolHint();renderScene();renderHits();renderPreview();renderInspector();renderMotion();if(isMetro())renderPassengers();$('map-meta').textContent=L.levelName(z)+' · 网格 25 × 17';}
  function renderMode(){
@@ -34,7 +52,17 @@
   $('passenger-overview').hidden=!metro;
  }
  function toast(text){$('toast').textContent=text;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3200);}
- function save(manual=false){try{if(storageBlocked)throw Error('原档无法读取');window.TrafficStorageGuard.write(localStorage,C,isMetro()?'metro':'road',map);$('save-state').textContent='✓ 已保存到本地';if(manual)toast('方案已保存在此设备');return true;}catch{$('save-state').textContent='保存不可用';toast(storageBlocked?'本地原档已保留，本次编辑不会自动保存':'浏览器存储不可用，可导出 JSON 保存方案');return false;}}
+ function storageMessage(error){
+  if(storageBlocked)return '本地原档已保留，本次编辑不会自动保存';
+  return /另一个页面|原档已保留/.test(error.message)?error.message:'浏览器存储不可用，可导出 JSON 保存方案';
+ }
+ function save(manual=false){
+  try{
+   if(storageBlocked)throw Error('原档无法读取');
+   currentText=guard.write(localStorage,C,isMetro()?'metro':'road',map,currentText);
+   $('save-state').textContent='✓ 已保存到本地';if(manual)toast('方案已保存在此设备');return true;
+  }catch(error){$('save-state').textContent='保存不可用';toast(storageMessage(error));return false;}
+ }
  function setRunning(on,reason=''){
   running=on;pauseReason=on?'':reason;$('run').innerHTML='<svg><use href="#i-'+(on?'pause':'play')+'"/></svg><span>'+(on?'暂停模拟':'开始模拟')+'</span>';
   $('mode-label').textContent=on?'模拟运行中':'规划模式';$('run-status').textContent=on?'车流运行中':'准备就绪';$('live-tag').textContent=on?'● 运行中':sim.time?'已暂停':'待运行';$('map').dataset.running=String(on);lastTime=0;
@@ -42,9 +70,9 @@
  }
  function edit(change,message){
   const before=JSON.stringify(map);change();C.cleanup(map);const after=JSON.stringify(map);if(before===after){renderInspector();renderPreview();return;}
-  undo.push(before);if(undo.length>60)undo.shift();redo=[];sim=new Simulation(map);setRunning(false);anchor=null;save();render();if(message)toast(message);
+  undo.push(before);if(undo.length>60)undo.shift();redo=[];sim=new Simulation(map);setRunning(false);anchor=null;const saved=save();render();if(saved&&message)toast(message);
  }
- function history(back){const from=back?undo:redo,to=back?redo:undo;if(!from.length)return;to.push(JSON.stringify(map));map=C.validate(JSON.parse(from.pop()));sim=new Simulation(map);setRunning(false);selection=null;selectedRoute=null;anchor=null;routeDraft=[];save();render();toast(back?'已撤销':'已重做');}
+ function history(back){const from=back?undo:redo,to=back?redo:undo;if(!from.length)return;to.push(JSON.stringify(map));map=C.validate(JSON.parse(from.pop()));sim=new Simulation(map);setRunning(false);selection=null;selectedRoute=null;anchor=null;routeDraft=[];const saved=save();render();if(saved)toast(back?'已撤销':'已重做');}
  function switchTool(next){tool=next;anchor=null;hover=null;routeDraft=[];document.querySelectorAll('[data-tool]').forEach(b=>{const active=b.dataset.tool===tool;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});$('tool-hint').textContent=toolHint();$('road-options').hidden=!['road','ramp'].includes(tool);$('road-options').style.display=['road','ramp'].includes(tool)?'':'none';renderPreview();}
  function roadAt(node){return map.roads.find(r=>r.a===node||r.b===node);}
  function drawRoad(a,b){try{const z=C.drawingLevel(map,a,b,crossingMode),start=C.node(...C.xy(a),z),end=C.node(...C.xy(b),z);selection=null;edit(()=>C.draw(map,start,end,drawDir,{crossing:crossingMode}),'已按选定高度绘制，原有其它层道路保留');if(z!==buildLevel){changeLevel(z);toast('整段新道路已设为'+L.levelName(z)+'，下方道路独立保留');}}catch(err){toast(err.message);}}
@@ -278,10 +306,38 @@
   }catch(err){toast('导出失败：'+err.message);}
  });
  $('import').addEventListener('click',()=>$('import-file').click());
- $('import-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>1024*1024)throw Error('文件过大，请导入 1MB 以内的方案');const imported=C.validate(JSON.parse(await file.text()));selection=null;edit(()=>{map=imported;},'方案已导入');}catch(err){toast(err instanceof SyntaxError?'JSON 格式有误，方案未改变':err.message);}e.target.value='';});
+ $('import-file').addEventListener('change',async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file||importing)return;
+  const inert=document.body.inert;
+  importing=true;document.body.inert=true;
+  try{
+   if(file.size>1024*1024)throw Error('文件过大，请导入 1MB 以内的方案');
+   const mode=isMetro()?'metro':'road';
+   const other=storageBlocked?null:localStorage.getItem(isMetro()?STORE:METRO_STORE);
+   const imported=C.validate(JSON.parse(await file.text()));
+   const target=imported.mode==='metro'?'metro':'road';
+   if(storageBlocked){
+    if(target!==mode)throw Error('存储不可用，无法切换工作台');
+    selection=null;edit(()=>{map=imported;});toast('仅在本页导入，请导出 JSON 保留方案');return;
+   }
+   const switching=target!==mode;
+   if(switching&&!save())return;
+   const previous=switching?guard.read(localStorage,C,target).map:map;
+   const before=JSON.stringify(previous);
+   // Validate and persist first. An unavailable destination must not replace the visible design.
+   currentText=guard.write(localStorage,C,target,imported,switching?other:currentText);
+   const history=switching?[]:undo.slice();
+   if(before!==JSON.stringify(imported))history.push(before);
+   showWorkspace(imported,history.slice(-60));
+   $('save-state').textContent='✓ 已保存到本地';toast('方案已导入');
+  }catch(error){
+   toast(error instanceof SyntaxError?'JSON 格式有误，方案未改变':error.name==='QuotaExceededError'?storageMessage(error):error.message);
+  }finally{importing=false;document.body.inert=inert;}
+ });
  $('help').addEventListener('click',()=>$('guide').showModal());$('close-help').addEventListener('click',()=>$('guide').close());$('guide-start').addEventListener('click',()=>$('guide').close());
  document.addEventListener('keydown',e=>{
-  if($('guide').open||$('examples').open||e.target.closest('input,select,textarea'))return;
+  if(importing||$('guide').open||$('examples').open||e.target.closest('input,select,textarea'))return;
   if(e.key==='Escape'){anchor=null;hover=null;routeDraft=[];renderPreview();return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();history(!e.shiftKey);return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();history(false);return;}
