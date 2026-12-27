@@ -16,6 +16,7 @@
     "src/metro-simulation.js",
     "src/simulation.js",
     "src/layer-renderer.js",
+    "src/storage-guard.js",
     "src/app.js"
   ],
   "license": "MIT",
